@@ -112,7 +112,7 @@ public abstract class TimerHostedService : BaseHostedService, IBackgroundTrigger
                     await base.ExecuteAsync(cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    var delay = await GetWaitIntervalAsync();
+                    var delay = await GetWaitIntervalAsync(cancellationToken);
                     await Task.Delay(delay, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -154,7 +154,7 @@ public abstract class TimerHostedService : BaseHostedService, IBackgroundTrigger
         return TimeSpan.FromMinutes(retryMinutes);
     }
 
-    private async Task<TimeSpan> GetWaitIntervalAsync()
+    private async Task<TimeSpan> GetWaitIntervalAsync(CancellationToken cancellationToken)
     {
         if (_configuration.ExecuteMode == HostedServicesExecuteModeType.Trigger)
             return TimeSpan.Zero;
@@ -162,10 +162,12 @@ public abstract class TimerHostedService : BaseHostedService, IBackgroundTrigger
         if (BackgroundServiceInfoEnabled == false)
             return _configuration.Interval.Value;
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         using var scope = _serviceScopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetService<IDbContext>();
 
-        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context);
+        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context, cancellationToken);
 
         if (backgroundServiceInfo.NextExecuteAt.HasValue)
         {

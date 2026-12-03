@@ -50,8 +50,8 @@ public class AsyncTaskExecutorHostedService : TimerHostedService, IBackgroundTri
         var parallelTasks = new List<Task>
         {
             asyncTaskExecutor.ExecuteNextOperationsAsync(_configuration.BatchSize.Value, cancellationToken),
-            asyncTaskExecutor.Delete(DateTime.Today.AddDays(-100)),
-            asyncTaskExecutor.HandleTimeout()
+            asyncTaskExecutor.Delete(DateTime.Today.AddDays(-100), cancellationToken),
+            asyncTaskExecutor.HandleTimeout(cancellationToken)
         };
 
         await Task.WhenAll(parallelTasks);
@@ -127,7 +127,7 @@ public class AsyncTaskExecutor
         {
             await ExecuteNextOperationsAsync(batchSize, cancellationToken);
 
-            await Task.Delay(100);
+            await Task.Delay(100, cancellationToken);
         }
 
         await Task.WhenAll(tasks);
@@ -158,7 +158,7 @@ public class AsyncTaskExecutor
 
             asyncTaskOperationId = nextIds.Single();
 
-            await SetExecutingAsync(asyncTaskOperationId);
+            await SetExecutingAsync([asyncTaskOperationId], cancellationToken);
         }
 
         await using var childScope = _serviceProvider.CreateAsyncScope();
@@ -177,7 +177,7 @@ public class AsyncTaskExecutor
         try
         {
             var asyncTaskOperation = await _context.Set<AsyncTaskOperation>()
-                .SingleOrDefaultAsync(o => o.Id == asyncTaskOperationId);
+                .SingleOrDefaultAsync(o => o.Id == asyncTaskOperationId, cancellationToken);
 
             if (asyncTaskOperation.Status > AsyncTaskOperationStatus.Executing)
                 throw new InvalidOperationException();
@@ -195,11 +195,11 @@ public class AsyncTaskExecutor
             JsonConvert.PopulateObject(asyncTaskOperation.ParameterSerialized,
                 asyncTaskOperationHandler, null);
 
-            await SetExecutingAsync(asyncTaskOperationId);
+            await SetExecutingAsync([asyncTaskOperationId], cancellationToken);
 
             await asyncTaskOperationHandler.ExecuteAsync(cancellationToken);
 
-            await SetSuccessAsync(asyncTaskOperationId);
+            await SetSuccessAsync(asyncTaskOperationId, cancellationToken);
 
             return true;
         }
@@ -210,7 +210,7 @@ public class AsyncTaskExecutor
         //}
         catch (Exception ex)
         {
-            await HandleErrorAsync(asyncTaskOperationId, ex);
+            await HandleErrorAsync(asyncTaskOperationId, ex, cancellationToken);
 
 #if DEBUG
             Debugger.Break();
@@ -220,14 +220,14 @@ public class AsyncTaskExecutor
         }
     }
 
-    private async Task SetExecutingAsync(params Guid[] asyncTaskOperationIds)
+    private async Task SetExecutingAsync(Guid[] asyncTaskOperationIds, CancellationToken cancellationToken = default)
     {
         using var scope = _serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetService<IDbContext>();
 
         var asyncTaskOperations = await context.Set<AsyncTaskOperation>()
             .Where(_ => asyncTaskOperationIds.Contains(_.Id))
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         foreach (var asyncTaskOperation in asyncTaskOperations)
         {
@@ -238,23 +238,23 @@ public class AsyncTaskExecutor
             }
         }
 
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task SetSuccessAsync(Guid asyncTaskOperationId)
+    private async Task SetSuccessAsync(Guid asyncTaskOperationId, CancellationToken cancellationToken = default)
     {
         using var scope = _serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetService<IDbContext>();
 
         var asyncTaskOperation = await context.Set<AsyncTaskOperation>()
-            .SingleOrDefaultAsync(o => o.Id == asyncTaskOperationId);
+            .SingleOrDefaultAsync(o => o.Id == asyncTaskOperationId, cancellationToken);
 
         asyncTaskOperation.Status = AsyncTaskOperationStatus.Success;
         asyncTaskOperation.FinishedAt = _dateTimeService.Now();
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task HandleErrorAsync(Guid asyncTaskOperationId, Exception ex)
+    private async Task HandleErrorAsync(Guid asyncTaskOperationId, Exception ex, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -264,7 +264,7 @@ public class AsyncTaskExecutor
             var context = scope.ServiceProvider.GetService<IDbContext>();
 
             var asyncTaskOperation = await context.Set<AsyncTaskOperation>()
-                .SingleOrDefaultAsync(o => o.Id == asyncTaskOperationId);
+                .SingleOrDefaultAsync(o => o.Id == asyncTaskOperationId, cancellationToken);
 
             if (asyncTaskOperation.RetryCount < asyncTaskOperation.MaxRetryCount)
             {
@@ -281,7 +281,7 @@ public class AsyncTaskExecutor
                 asyncTaskOperation.ErrorMessage = ex.ToString();
             }
 
-            await context.SaveChangesAsync();
+            await context.SaveChangesAsync(cancellationToken);
         }
         catch (Exception ex2)
         {
@@ -296,7 +296,7 @@ public class AsyncTaskExecutor
               .Where(_ => _.Count() > 1)
               .Select(_ => _.Key);
 
-        if (await query.AnyAsync() == false)
+        if (await query.AnyAsync(cancellationToken) == false)
             return;
 
         var operationKeys = await query.ToListAsync(cancellationToken);
@@ -420,7 +420,7 @@ public class AsyncTaskExecutor
         return new[] { asyncTask };
     }
 
-    public async Task HandleTimeout()
+    public async Task HandleTimeout(CancellationToken cancellationToken = default)
     {
         using var scope = _serviceProvider.CreateScope();
 
@@ -431,14 +431,14 @@ public class AsyncTaskExecutor
               .Where(_ => _.Status == AsyncTaskOperationStatus.Executing &&
                           _.StartedAt < olderThen);
 
-        if (await query.AnyAsync())
+        if (await query.AnyAsync(cancellationToken))
         {
             await query.ExecuteUpdateAsync(_ =>
-                _.SetProperty(b => b.Status, AsyncTaskOperationStatus.Timeout));
+                _.SetProperty(b => b.Status, AsyncTaskOperationStatus.Timeout), cancellationToken);
         }
     }
 
-    public async Task Delete(DateTime olderThen)
+    public async Task Delete(DateTime olderThen, CancellationToken cancellationToken = default)
     {
         using var scope = _serviceProvider.CreateScope();
 
@@ -450,7 +450,7 @@ public class AsyncTaskExecutor
             deletedRows = await context.Set<AsyncTaskOperation>()
                 .Where(_ => _.CreatedAt < olderThen)
                 .Take(_deleteBatchSize)
-                .ExecuteDeleteAsync();
+                .ExecuteDeleteAsync(cancellationToken);
         }
         while (deletedRows == _deleteBatchSize);
     }
@@ -482,7 +482,7 @@ public class AsyncTaskExecutor
         return taskInQueueLocal;
     }
 
-    private Task<bool> AnyNotFinishedAsyncTasksAsync(params Guid[] referenceIds)
+    private Task<bool> AnyNotFinishedAsyncTasksAsync(Guid[] referenceIds, CancellationToken cancellationToken = default)
     {
         var timeout = _dateTimeService.Now().AddSeconds(-1 * DefaultAsyncTaskTimeOutInSeconds);
 
@@ -494,7 +494,7 @@ public class AsyncTaskExecutor
                 .Where(o => o.ReferenceId == referenceId &&
                             (o.Status == AsyncTaskOperationStatus.Pending ||
                              o.Status == AsyncTaskOperationStatus.Executing))
-                .AnyAsync();
+                .AnyAsync(cancellationToken);
         }
         else
         {
@@ -503,7 +503,7 @@ public class AsyncTaskExecutor
                             referenceIds.Contains(o.ReferenceId.Value) &&
                             (o.Status == AsyncTaskOperationStatus.Pending ||
                              o.Status == AsyncTaskOperationStatus.Executing))
-                .AnyAsync();
+                .AnyAsync(cancellationToken);
         }
     }
 
@@ -527,12 +527,12 @@ public class AsyncTaskExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var anyNotFinishedAsyncTasks = await AnyNotFinishedAsyncTasksAsync(referenceIds);
+            var anyNotFinishedAsyncTasks = await AnyNotFinishedAsyncTasksAsync(referenceIds, cancellationToken);
 
             if (!anyNotFinishedAsyncTasks)
                 return;
 
-            await Task.Delay(TimeSpan.FromMilliseconds(25));
+            await Task.Delay(TimeSpan.FromMilliseconds(25), cancellationToken);
         }
 
         throw new TimeoutException();

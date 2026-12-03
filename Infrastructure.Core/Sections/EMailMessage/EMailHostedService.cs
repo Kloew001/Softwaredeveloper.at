@@ -150,7 +150,7 @@ public class EMailHostedService : HandleBatchTimeHostedService, IBackgroundTrigg
             var eMailSendHandler = scope.ServiceProvider.GetService<IEMailSendHandler>();
             var context = scope.ServiceProvider.GetService<IDbContext>();
 
-            var mailMessage = await context.Set<EmailMessage>().SingleAsync(_ => _.Id == id);
+            var mailMessage = await context.Set<EmailMessage>().SingleAsync(_ => _.Id == id, ct);
 
             await eMailSendHandler.HandleMessageAsync(mailMessage, ct);
 

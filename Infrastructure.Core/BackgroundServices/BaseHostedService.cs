@@ -266,7 +266,7 @@ public abstract class BaseHostedService : IHostedService, IDisposable
         using var scope = _serviceScopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetService<IDbContext>();
 
-        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context);
+        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context, cancellationToken);
 
         if (IsExecuting(backgroundServiceInfo))
         {
@@ -346,7 +346,7 @@ public abstract class BaseHostedService : IHostedService, IDisposable
         using var scope = _serviceScopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetService<IDbContext>();
 
-        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context);
+        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context, cancellationToken);
 
         if (_configuration.Enabled == false)
             return false;
@@ -406,7 +406,7 @@ public abstract class BaseHostedService : IHostedService, IDisposable
         var DbContextTransaction = scope.ServiceProvider.GetService<DbContextTransaction>();
         var now = _dateTimeService.Now();
 
-        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context);
+        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context, cancellationToken);
 
         if (backgroundServiceInfo == null)
         {
@@ -433,7 +433,7 @@ public abstract class BaseHostedService : IHostedService, IDisposable
 
         var context = scope.ServiceProvider.GetService<IDbContext>();
 
-        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context);
+        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context, cancellationToken);
 
         backgroundServiceInfo.State = BackgroundserviceInfoStateType.Queued;
         backgroundServiceInfo.LastFinishedAt = now;
@@ -471,7 +471,7 @@ public abstract class BaseHostedService : IHostedService, IDisposable
 
         var now = _dateTimeService.Now();
 
-        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context);
+        var backgroundServiceInfo = await GetBackgroundServiceInfoAsync(context, cancellationToken);
 
         backgroundServiceInfo.State = BackgroundserviceInfoStateType.Error;
         backgroundServiceInfo.Message = $"error";
@@ -583,10 +583,10 @@ public abstract class BaseHostedService : IHostedService, IDisposable
         //throw new InvalidOperationException();
     }
 
-    protected async Task<BackgroundserviceInfo> GetBackgroundServiceInfoAsync(IDbContext context)
+    protected async Task<BackgroundserviceInfo> GetBackgroundServiceInfoAsync(IDbContext context, CancellationToken cancellationToken)
     {
         return await
             context.Set<BackgroundserviceInfo>()
-            .FirstOrDefaultAsync(_ => _.Name == Name);
+            .FirstOrDefaultAsync(_ => _.Name == Name, cancellationToken);
     }
 }

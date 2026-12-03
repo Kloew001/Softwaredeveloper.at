@@ -27,12 +27,15 @@ public abstract class HandleBatchTimeHostedService : TimerHostedService
 
         foreach (var id in ids)
         {
+            ct.ThrowIfCancellationRequested();
+
             using var childScopeId = scope.CreateChildScope(true);
             await HandleIdAsync(childScopeId, id, ct);
         }
 
         if (ids.Count == _configuration.BatchSize)
         {
+            ct.ThrowIfCancellationRequested();
             await HandleBatchAsync(scope, ct);
         }
     }
