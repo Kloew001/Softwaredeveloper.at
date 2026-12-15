@@ -418,7 +418,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new FixedWindowRateLimiterOptions()
                     {
                         AutoReplenishment = true,
@@ -436,7 +436,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new FixedWindowRateLimiterOptions()
                     {
                         AutoReplenishment = true,
@@ -454,7 +454,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetSlidingWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new SlidingWindowRateLimiterOptions
                     {
                         PermitLimit = 60,
@@ -473,7 +473,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 10,
@@ -491,7 +491,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 5,
@@ -509,7 +509,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 10,
@@ -527,7 +527,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 10,
@@ -545,7 +545,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.GetFixedWindowLimiter(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(), _ =>
+                    httpContext.ResolveActionPathByBucketIp(), _ =>
                     new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 100,
@@ -563,7 +563,7 @@ public static class WebApplicationBuilderExtensions
                     return RateLimitPartition.GetNoLimiter($"white-{ip}");
 
                 return RateLimitPartition.Get(
-                    httpContext.ResolveAccountIdOrAnonBucketIdByActionKey(),
+                    httpContext.ResolveActionPathByBucketIp(),
                     _ =>
                     {
                         var perSecond = new SlidingWindowRateLimiter(

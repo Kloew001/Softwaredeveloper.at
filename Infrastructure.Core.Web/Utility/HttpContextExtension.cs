@@ -48,8 +48,8 @@ public static class HttpContextExtension
     public static string ResolveActionPath(this HttpContext ctx)
         => ctx.Request.Path;
 
-    public static string ResolveAccountIdOrAnonBucketIdByActionKey(this HttpContext ctx)
-        => $"{ResolveActionPath(ctx)}:{ResolveAccountIdOrAnonBucketIdKey(ctx)}";
+    public static string ResolveActionPathByBucketIp(this HttpContext ctx)
+        => $"{ResolveActionPath(ctx)}:{ResolveBucketIp(ctx)}";
 
     public static string ResolveAccountIdOrAnonBucketIdKey(this HttpContext ctx)
         => ResolveAccountId(ctx) ?? $"anon:{ResolveBucketIp(ctx)}";
