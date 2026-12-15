@@ -91,7 +91,7 @@ $script:AuditSourceCache = @{}
 $script:DeprecationCache = @{}
 $script:FailureHistory = [Collections.Generic.List[object]]::new()
 $script:ShownBuildFailures = [Collections.Generic.HashSet[string]]::new()
-$script:ScriptRevision = '2026-12-11.5'
+$script:ScriptRevision = '2026-12-15.1-filefix'
 $script:MetadataSources = @{}
 $script:HttpJsonCache = @{}
 $script:OldSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
@@ -533,11 +533,17 @@ function Remember-File([string]$Path) {
     [IO.File]::WriteAllText((Join-Path $script:RunDir 'backup-manifest.json'), (ConvertTo-Json -InputObject $manifest -Depth 5))
 }
 function Restore-Originals {
+    $errors=[Collections.Generic.List[string]]::new()
     foreach ($path in $script:Originals.Keys) {
-        $o = $script:Originals[$path]
-        if ($o.Exists) { [IO.File]::WriteAllBytes($path,$o.Bytes) }
-        elseif (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        $o=$script:Originals[$path]
+        try {
+            Invoke-FileRetry {
+                if ($o.Exists) { [IO.File]::WriteAllBytes($path,$o.Bytes) }
+                elseif ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+            }
+        } catch { $errors.Add("${path}: $($_.Exception.GetBaseException().Message)") }
     }
+    return $errors.ToArray()
 }
 function Invoke-Dotnet([string[]]$Arguments, [string]$Directory=$script:Root, [hashtable]$Environment=@{}) {
     $script:LogNumber++
@@ -700,24 +706,47 @@ function Load-Document([string]$Path) {
     }
     return $doc
 }
+function Invoke-FileRetry([scriptblock]$Operation) {
+    for ($attempt=1; $attempt -le 5; $attempt++) {
+        try { & $Operation; return }
+        catch {
+            $cause=$_.Exception.GetBaseException()
+            $code=$cause.HResult -band 65535
+            # Only retry known transient sharing/delete failures. Never delete the
+            # destination or silently overwrite it as a fallback for File.Replace.
+            if ($attempt -eq 5 -or $code -notin @(32,33,1175)) { throw }
+            Start-Sleep -Milliseconds (200 * $attempt)
+        }
+    }
+}
 function Save-Documents {
     Sync-PinningSettings
     foreach ($doc in $script:Docs.Values) {
-        $settings=[Xml.XmlWriterSettings]::new()
-        $settings.Encoding=[Text.UTF8Encoding]::new($false)
-        $settings.OmitXmlDeclaration=($doc.Xml.FirstChild -isnot [Xml.XmlDeclaration])
-        $settings.Indent=$false
         $temp=$doc.Path + '.nuget-upgrade-' + $script:RunId + '.tmp'
-        $writer=[Xml.XmlWriter]::Create($temp,$settings)
-        try { $doc.Xml.Save($writer) } finally { $writer.Dispose() }
-        # Do not invalidate incremental builds by touching unchanged imports.
-        if ([IO.File]::Exists($doc.Path) -and [string]::Equals([IO.File]::ReadAllText($temp),[IO.File]::ReadAllText($doc.Path),[StringComparison]::Ordinal)) {
-            [IO.File]::Delete($temp)
-            continue
+        try {
+            $settings=[Xml.XmlWriterSettings]::new()
+            $settings.Encoding=[Text.UTF8Encoding]::new($false)
+            $settings.OmitXmlDeclaration=($doc.Xml.FirstChild -isnot [Xml.XmlDeclaration])
+            $settings.Indent=$false
+            $writer=[Xml.XmlWriter]::Create($temp,$settings)
+            try { $doc.Xml.Save($writer) } finally { $writer.Dispose() }
+            if ([IO.File]::Exists($doc.Path) -and [string]::Equals([IO.File]::ReadAllText($temp),[IO.File]::ReadAllText($doc.Path),[StringComparison]::Ordinal)) { continue }
+            Invoke-FileRetry {
+                if ([IO.File]::Exists($doc.Path)) { [IO.File]::Replace($temp,$doc.Path,[NullString]::Value) }
+                else { [IO.File]::Move($temp,$doc.Path) }
+            }
+        } catch {
+            $cause=$_.Exception.GetBaseException()
+            $message="Datei konnte nicht gespeichert werden: $($doc.Path). Tempdatei: $temp. HResult=$($cause.HResult), Code=$($cause.HResult -band 65535). $($cause.Message)"
+            $script:DiagnosticContext=$null
+            [void](Failure 'FileWrite' '' -Detail $message)
+            throw $message
+        } finally {
+            if ([IO.File]::Exists($temp)) {
+                try { Invoke-FileRetry { [IO.File]::Delete($temp) } }
+                catch { Write-Warning "Tempdatei konnte nicht entfernt werden: $temp. $($_.Exception.Message)" }
+            }
         }
-        # NullString prevents PowerShell from coercing $null into an empty backup filename.
-        if ([IO.File]::Exists($doc.Path)) { [IO.File]::Replace($temp,$doc.Path,[NullString]::Value) }
-        else { [IO.File]::Move($temp,$doc.Path) }
     }
 }
 function New-CentralEntry([string]$Path,[string]$Id,[string]$Version) {
@@ -989,6 +1018,7 @@ function Failure([string]$Stage,[string]$Log,$Vulnerabilities=@(),[string]$Detai
     if ($Detail) { $diagnostics=@($Detail) + $diagnostics }
     if (-not $diagnostics.Count -and $command.Text) { $diagnostics=@($command.Text -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 8) }
     $hints=switch -Regex ($Stage) {
+        'FileWrite' { 'Die genannte Datei auf Schreibschutz, Schreib-/Loeschrechte und Sperren durch IDE, Build, Synchronisation oder Virenscanner pruefen. Kein erzwungenes Loeschen der Zieldatei.'; break }
         'Build' { 'Compilerfehler im genannten Projekt beheben. Bei geaenderten Paket-APIs den Code migrieren oder im zentralen Versionsbereich eine getestete Obergrenze setzen; danach erneut ausfuehren.'; break }
         'Restore|Dependency|Graph' { 'Die genannten Paketabhaengigkeiten und Versionsgrenzen gemeinsam abstimmen. Bei NU1202 ein zum TargetFramework passendes Paket waehlen; bei NU1605/NU1608 Elternpaket und Pin pruefen.'; break }
         'AuditOrMinimum' { 'Betroffene Elternpakete aktualisieren oder eine sichere Version innerhalb ihrer Abhaengigkeitsgrenzen bereitstellen. Falls kein sicherer Kandidat existiert, Paket ersetzen; das Skript erzwingt keinen inkompatiblen Sicherheits-Pin.'; break }
@@ -1551,24 +1581,27 @@ try {
     Write-Host "Die temporaeren Arbeitsdateien werden entfernt."
 } catch {
     $failure=$_
+    $rollbackErrors=@()
     if ($script:Originals.Count -and -not $script:Committed) {
-        Restore-Originals
-        Write-Warning 'Geaenderte Quelldateien und Lockfiles wurden auf den Originalstand zurueckgesetzt.'
+        $rollbackErrors=@(Restore-Originals)
+        if ($rollbackErrors.Count) { foreach ($errorText in $rollbackErrors) { Write-Warning "Rollback fehlgeschlagen: $errorText" } }
+        else { Write-Warning 'Geaenderte Quelldateien und Lockfiles wurden auf den Originalstand zurueckgesetzt.' }
         # Generated assets are deliberately invalidated; never leave an upgrade graph for --no-restore builds.
         foreach ($path in @($script:Contexts | ForEach-Object Assets | Sort-Object -Unique)) {
-            if ($path -and (Under-Root $path) -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Force }
+            if ($path -and (Under-Root $path) -and (Test-Path -LiteralPath $path)) { try { Remove-Item -LiteralPath $path -Force } catch { Write-Warning "Assets konnten nicht entfernt werden: $path. $($_.Exception.Message)" } }
         }
     }
     if ($script:RunDir) {
         [IO.File]::WriteAllText((Join-Path $script:RunDir 'report.json'),([ordered]@{
-            Status='Failed'; Error=$failure.Exception.Message; ScriptRevision=$script:ScriptRevision; SDK=$sdk.Text;
+            Status='Failed'; Error=$failure.Exception.Message; RollbackErrors=@($rollbackErrors); ScriptRevision=$script:ScriptRevision; SDK=$sdk.Text;
             FailedChecks=@($script:FailureHistory);
             Failure=($script:LastFailure | Select-Object * -ExcludeProperty Vulnerabilities);
             RejectedCombinations=@($script:RejectedAttempts); Notes=@($script:Notes)
         } | ConvertTo-Json -Depth 12))
         Show-Failure $script:LastFailure
         Write-Host "Fehlerbericht und Backups: $script:RunDir"
-        if ($script:Originals.Count -and -not $script:Committed) {
+        if ($rollbackErrors.Count) { Write-Warning 'Rollback unvollstaendig. Betroffene Dateien anhand backup-manifest.json und Backups manuell wiederherstellen.' }
+        elseif ($script:Originals.Count -and -not $script:Committed) {
             Write-Host 'Die getesteten Paketversionen stehen im Bericht; die Quelldateien enthalten wieder den Originalstand. Vor einem manuellen Build zuerst dotnet restore ausfuehren.'
         }
     }
